@@ -1,0 +1,235 @@
+# ============================================================
+#  Kafka CLUSTER (3 brokers, KRaft) + 4 microservices
+# ============================================================
+# Run:          docker compose up --build
+# Stop:         docker compose down
+# Wipe all:     docker compose down -v
+# ------------------------------------------------------------
+# Cluster facts we want to observe:
+#   - 3 brokers, all combined broker+controller (KRaft, no Zookeeper)
+#   - topics: 6 partitions, replication factor 3, min.insync.replicas 2
+#   - auto topic creation DISABLED -> topics are created by 'kafka-init'
+#   - small heap (512MB), 10MB log segments
+#   - retention capped at 25MB per partition OR 10 minutes
+# ------------------------------------------------------------
+
+# ---- Shared broker settings (YAML anchors keep the 3 brokers DRY) ----
+x-kafka-common: &kafka-common
+  image: confluentinc/cp-kafka:7.7.1
+  healthcheck:
+    # localhost:29092 is each broker's own internal PLAINTEXT listener
+    test:
+      ["CMD", "kafka-topics", "--bootstrap-server", "localhost:29092", "--list"]
+    interval: 10s
+    timeout: 10s
+    retries: 15
+
+x-kafka-env-common:
+  &kafka-env-common # --- KRaft (Zookeeper-less) topology: all 3 nodes are voters ---
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka1:29093,2@kafka2:29093,3@kafka3:29093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+  # --- Cluster-wide replication / durability defaults ---
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+  KAFKA_NUM_PARTITIONS: 6
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+  # --- No magic topics: everything must be created explicitly ---
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+
+  # --- Small footprint so we can watch segments roll / get cleaned ---
+  KAFKA_HEAP_OPTS: "-Xmx512M -Xms512M"
+  KAFKA_LOG_SEGMENT_BYTES: "10485760" # 10 MB segment files
+  KAFKA_LOG_RETENTION_BYTES: "26214400" # 25 MB per partition, then delete
+  KAFKA_LOG_RETENTION_MS: "600000" # or 10 minutes, whichever first
+  KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: "60000" # sweep every 1 min (default is 5)
+
+  # KRaft needs a fixed cluster id, shared by every node:
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+
+services:
+  # ----------------------------------------------------------
+  # Broker 1 (node id 1) — host access on localhost:9092
+  # ----------------------------------------------------------
+  kafka1:
+    <<: *kafka-common
+    container_name: kafka1
+    ports:
+      - "9092:9092"
+    environment:
+      <<: *kafka-env-common
+      KAFKA_NODE_ID: 1
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka1:29092,PLAINTEXT_HOST://localhost:9092
+
+  # ----------------------------------------------------------
+  # Broker 2 (node id 2) — host access on localhost:9093
+  # ----------------------------------------------------------
+  kafka2:
+    <<: *kafka-common
+    container_name: kafka2
+    ports:
+      - "9093:9093"
+    environment:
+      <<: *kafka-env-common
+      KAFKA_NODE_ID: 2
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka2:29092,PLAINTEXT_HOST://localhost:9093
+
+  # ----------------------------------------------------------
+  # Broker 3 (node id 3) — host access on localhost:9094
+  # ----------------------------------------------------------
+  kafka3:
+    <<: *kafka-common
+    container_name: kafka3
+    ports:
+      - "9094:9094"
+    environment:
+      <<: *kafka-env-common
+      KAFKA_NODE_ID: 3
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka3:29092,PLAINTEXT_HOST://localhost:9094
+
+  # ----------------------------------------------------------
+  # Topic creator — auto-create is OFF, so we make topics once,
+  # explicitly, with the partition/replication/isr we want.
+  # Runs to completion then exits (services wait for it).
+  # ----------------------------------------------------------
+  kafka-init:
+    image: confluentinc/cp-kafka:7.7.1
+    container_name: kafka-init
+    depends_on:
+      kafka1:
+        condition: service_healthy
+      kafka2:
+        condition: service_healthy
+      kafka3:
+        condition: service_healthy
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -e
+        BS=kafka1:29092
+        for topic in orders inventory invoices; do
+          kafka-topics --bootstrap-server "$$BS" \
+            --create --if-not-exists \
+            --topic "$$topic" \
+            --partitions 6 \
+            --replication-factor 3 \
+            --config min.insync.replicas=2
+        done
+        echo "----- topics -----"
+        kafka-topics --bootstrap-server "$$BS" --describe --topic orders
+        echo "kafka-init done."
+
+  # ----------------------------------------------------------
+  # Postgres — one container, one database PER service
+  # (order_db / inventory_db / invoice_db). Seeded on first boot by
+  # db/initdb/01-init.sh from the ./seed SQL files.
+  # ----------------------------------------------------------
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: postgres # bootstrap db; real ones created by init
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/initdb:/docker-entrypoint-initdb.d:ro
+      - ./seed:/seed:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  # ----------------------------------------------------------
+  # Kafka UI — browse topics/messages at http://localhost:8080
+  # ----------------------------------------------------------
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka1:29092,kafka2:29092,kafka3:29092
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+  # ----------------------------------------------------------
+  # Order Service (FastAPI) — takes orders, produces events
+  # http://localhost:8000/docs
+  # ----------------------------------------------------------
+  order-service:
+    build: ./order-service
+    container_name: order-service
+    ports:
+      - "8000:8000"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
+      DATABASE_URL: postgresql://app:app@postgres:5432/order_db
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  # ----------------------------------------------------------
+  # Inventory Service (FastAPI) — checks stock, produces events
+  # ----------------------------------------------------------
+  inventory-service:
+    build: ./inventory-service
+    container_name: inventory-service
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
+      DATABASE_URL: postgresql://app:app@postgres:5432/inventory_db
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  # ----------------------------------------------------------
+  # Invoice Service (FastAPI) — invoices confirmed orders
+  # http://localhost:8002/docs
+  # ----------------------------------------------------------
+  invoice-service:
+    build: ./invoice-service
+    container_name: invoice-service
+    ports:
+      - "8002:8002"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
+      DATABASE_URL: postgresql://app:app@postgres:5432/invoice_db
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  # ----------------------------------------------------------
+  # Notification Service (Express.js) — listens, notifies
+  # ----------------------------------------------------------
+  notification-service:
+    build: ./notification-service
+    container_name: notification-service
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
