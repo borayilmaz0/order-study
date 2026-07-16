@@ -5,8 +5,9 @@ Job: take the HTTP request -> delegate to the service -> publish an event via
 the producer when needed -> return the response. Business rules do NOT live
 here, they live in the service layer.
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from controller.api.rate_limit import rate_limit
 from controller.kafka.producer import order_producer
 from models.order import CreateOrderRequest, Order
 from service import order_service
@@ -14,7 +15,12 @@ from service import order_service
 router = APIRouter()
 
 
-@router.post("/orders", response_model=Order, status_code=201)
+@router.post(
+    "/orders",
+    response_model=Order,
+    status_code=201,
+    dependencies=[Depends(rate_limit)],
+)
 async def create_order(req: CreateOrderRequest):
     """
     Create a new order and publish an ORDER_CREATED event.
