@@ -252,6 +252,8 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
       DATABASE_URL: postgresql://app:app@inventory-db:5432/inventory_db
+      CB_FAILURE_THRESHOLD: "3"    # consecutive DB failures before the breaker opens
+      CB_RESET_TIMEOUT: "10"       # seconds open before a half-open probe
     depends_on:
       kafka-init:
         condition: service_completed_successfully
