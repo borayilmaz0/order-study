@@ -1,0 +1,2 @@
+-- dlq_db starts EMPTY: the baseline has no dead letters.
+-- (Kept as a file so the init/reset scripts can treat every db the same way.)

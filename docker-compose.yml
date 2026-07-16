@@ -117,7 +117,7 @@ services:
       - |
         set -e
         BS=kafka1:29092
-        for topic in orders inventory invoices; do
+        for topic in orders inventory invoices dead-letters; do
           kafka-topics --bootstrap-server "$$BS" \
             --create --if-not-exists \
             --topic "$$topic" \
@@ -180,6 +180,8 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
       DATABASE_URL: postgresql://app:app@postgres:5432/order_db
+      RATE_LIMIT_CAPACITY: "5"          # burst size for POST /orders
+      RATE_LIMIT_REFILL_PER_SEC: "1"    # sustained requests/sec after burst
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -230,6 +232,25 @@ services:
     depends_on:
       kafka-init:
         condition: service_completed_successfully
+
+  # ----------------------------------------------------------
+  # DLQ Service (FastAPI) — consumes the shared 'dead-letters' topic,
+  # persists poison messages to dlq_db, and can replay them.
+  # http://localhost:8003/docs
+  # ----------------------------------------------------------
+  dlq-service:
+    build: ./dlq-service
+    container_name: dlq-service
+    ports:
+      - "8003:8003"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
+      DATABASE_URL: postgresql://app:app@postgres:5432/dlq_db
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
 
 volumes:
   pgdata:

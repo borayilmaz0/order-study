@@ -17,7 +17,7 @@ from fastapi import FastAPI
 
 from controller.api import router
 from controller.kafka.consumer import orders_consumer
-from controller.kafka.producer import inventory_producer
+from controller.kafka.producer import dlq_producer, inventory_producer
 from repository import stock_repo
 
 
@@ -25,10 +25,12 @@ from repository import stock_repo
 async def lifespan(app: FastAPI):
     await stock_repo.connect()
     await inventory_producer.start()
+    await dlq_producer.start()
     task = asyncio.create_task(orders_consumer.run())
     yield
     task.cancel()
     await inventory_producer.stop()
+    await dlq_producer.stop()
     await stock_repo.disconnect()
 
 

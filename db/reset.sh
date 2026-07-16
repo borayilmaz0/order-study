@@ -15,7 +15,7 @@ reset_db() {
     local db=$1 dir=$2 table=$3
     echo ">> resetting $db ($table) ..."
     docker exec "$CONTAINER" psql -v ON_ERROR_STOP=1 -U app -d "$db" \
-        -c "TRUNCATE $table;"
+        -c "TRUNCATE $table RESTART IDENTITY;"
     docker exec "$CONTAINER" psql -v ON_ERROR_STOP=1 -U app -d "$db" \
         -f "/seed/$dir/seed.sql"
 }
@@ -23,5 +23,6 @@ reset_db() {
 reset_db order_db     order     orders
 reset_db inventory_db inventory stock
 reset_db invoice_db   invoice   invoices
+reset_db dlq_db       dlq       dead_letters
 
 echo ">> done. all databases back to the seed baseline."

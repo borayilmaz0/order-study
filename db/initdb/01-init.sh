@@ -18,5 +18,6 @@ load() {
 load order_db     order
 load inventory_db inventory
 load invoice_db   invoice
+load dlq_db       dlq
 
 echo ">> all service databases created and seeded."

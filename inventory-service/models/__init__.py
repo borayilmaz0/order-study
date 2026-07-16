@@ -1,3 +1,3 @@
-from .inventory import StockFailedEvent, StockReservedEvent
+from .inventory import OrderCreatedEvent, StockFailedEvent, StockReservedEvent
 
-__all__ = ["StockFailedEvent", "StockReservedEvent"]
+__all__ = ["OrderCreatedEvent", "StockFailedEvent", "StockReservedEvent"]
