@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Reset every service database back to the seed baseline WITHOUT tearing down
-# the Kafka cluster. Truncates the tables and reloads the seed SQL inside the
-# running postgres container (the ./seed dir is mounted at /seed there).
+# the Kafka cluster. Truncates the tables and reloads the seed SQL inside each
+# service's own postgres container (the ./seed/<svc> dir is mounted there at
+# /docker-entrypoint-initdb.d).
 #
 # Usage:  ./db/reset.sh
 #
@@ -9,20 +10,18 @@
 # existing connections; no restart needed.
 set -euo pipefail
 
-CONTAINER=postgres
-
 reset_db() {
-    local db=$1 dir=$2 table=$3
-    echo ">> resetting $db ($table) ..."
-    docker exec "$CONTAINER" psql -v ON_ERROR_STOP=1 -U app -d "$db" \
+    local container=$1 db=$2 table=$3
+    echo ">> resetting $db ($table) in $container ..."
+    docker exec "$container" psql -v ON_ERROR_STOP=1 -U app -d "$db" \
         -c "TRUNCATE $table RESTART IDENTITY;"
-    docker exec "$CONTAINER" psql -v ON_ERROR_STOP=1 -U app -d "$db" \
-        -f "/seed/$dir/seed.sql"
+    docker exec "$container" psql -v ON_ERROR_STOP=1 -U app -d "$db" \
+        -f "/docker-entrypoint-initdb.d/seed.sql"
 }
 
-reset_db order_db     order     orders
-reset_db inventory_db inventory stock
-reset_db invoice_db   invoice   invoices
-reset_db dlq_db       dlq       dead_letters
+reset_db order-db     order_db     orders
+reset_db inventory-db inventory_db stock
+reset_db invoice-db   invoice_db   invoices
+reset_db dlq-db       dlq_db       dead_letters
 
 echo ">> done. all databases back to the seed baseline."

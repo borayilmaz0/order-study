@@ -14,5 +14,5 @@ DLQ_MAX_RETRIES = 3
 DLQ_RETRY_BACKOFF = 0.5   # seconds, multiplied by the attempt number
 
 DATABASE_URL = os.getenv(
-    "DATABASE_URL", "postgresql://app:app@localhost:5432/inventory_db"
+    "DATABASE_URL", "postgresql://app:app@localhost:5433/inventory_db"
 )

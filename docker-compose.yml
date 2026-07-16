@@ -130,25 +130,80 @@ services:
         echo "kafka-init done."
 
   # ----------------------------------------------------------
-  # Postgres — one container, one database PER service
-  # (order_db / inventory_db / invoice_db). Seeded on first boot by
-  # db/initdb/01-init.sh from the ./seed SQL files.
+  # Postgres — ONE dedicated container per service (true
+  # database-per-service). Each container auto-creates its database
+  # from POSTGRES_DB and, on first boot of an empty volume, runs the
+  # SQL in ./seed/<svc> (schema.sql then seed.sql, alphabetical order)
+  # via /docker-entrypoint-initdb.d. To re-seed: down -v && up.
   # ----------------------------------------------------------
-  postgres:
+  order-db:
     image: postgres:16
-    container_name: postgres
+    container_name: order-db
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
-      POSTGRES_DB: postgres # bootstrap db; real ones created by init
+      POSTGRES_DB: order_db
     ports:
       - "5432:5432"
     volumes:
-      - ./db/initdb:/docker-entrypoint-initdb.d:ro
-      - ./seed:/seed:ro
-      - pgdata:/var/lib/postgresql/data
+      - ./seed/order:/docker-entrypoint-initdb.d:ro
+      - order-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -U app -d order_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  inventory-db:
+    image: postgres:16
+    container_name: inventory-db
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: inventory_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./seed/inventory:/docker-entrypoint-initdb.d:ro
+      - inventory-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d inventory_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  invoice-db:
+    image: postgres:16
+    container_name: invoice-db
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: invoice_db
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./seed/invoice:/docker-entrypoint-initdb.d:ro
+      - invoice-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d invoice_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  dlq-db:
+    image: postgres:16
+    container_name: dlq-db
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: dlq_db
+    ports:
+      - "5435:5432"
+    volumes:
+      - ./seed/dlq:/docker-entrypoint-initdb.d:ro
+      - dlq-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d dlq_db"]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -179,13 +234,13 @@ services:
       - "8000:8000"
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
-      DATABASE_URL: postgresql://app:app@postgres:5432/order_db
+      DATABASE_URL: postgresql://app:app@order-db:5432/order_db
       RATE_LIMIT_CAPACITY: "5"          # burst size for POST /orders
       RATE_LIMIT_REFILL_PER_SEC: "1"    # sustained requests/sec after burst
     depends_on:
       kafka-init:
         condition: service_completed_successfully
-      postgres:
+      order-db:
         condition: service_healthy
 
   # ----------------------------------------------------------
@@ -196,11 +251,11 @@ services:
     container_name: inventory-service
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
-      DATABASE_URL: postgresql://app:app@postgres:5432/inventory_db
+      DATABASE_URL: postgresql://app:app@inventory-db:5432/inventory_db
     depends_on:
       kafka-init:
         condition: service_completed_successfully
-      postgres:
+      inventory-db:
         condition: service_healthy
 
   # ----------------------------------------------------------
@@ -214,11 +269,11 @@ services:
       - "8002:8002"
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
-      DATABASE_URL: postgresql://app:app@postgres:5432/invoice_db
+      DATABASE_URL: postgresql://app:app@invoice-db:5432/invoice_db
     depends_on:
       kafka-init:
         condition: service_completed_successfully
-      postgres:
+      invoice-db:
         condition: service_healthy
 
   # ----------------------------------------------------------
@@ -245,12 +300,15 @@ services:
       - "8003:8003"
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
-      DATABASE_URL: postgresql://app:app@postgres:5432/dlq_db
+      DATABASE_URL: postgresql://app:app@dlq-db:5432/dlq_db
     depends_on:
       kafka-init:
         condition: service_completed_successfully
-      postgres:
+      dlq-db:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  order-pgdata:
+  inventory-pgdata:
+  invoice-pgdata:
+  dlq-pgdata:
