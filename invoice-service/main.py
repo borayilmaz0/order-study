@@ -18,18 +18,21 @@ from fastapi import FastAPI
 from controller.api import router
 from controller.kafka.consumer import inventory_consumer
 from controller.kafka.producer import invoice_producer
-from repository import invoice_repo
+from controller.outbox import relay as outbox_relay
+from repository import db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await invoice_repo.connect()
+    await db.connect()
     await invoice_producer.start()
-    task = asyncio.create_task(inventory_consumer.run())
+    consumer_task = asyncio.create_task(inventory_consumer.run())
+    relay_task = asyncio.create_task(outbox_relay.run())
     yield
-    task.cancel()
+    consumer_task.cancel()
+    relay_task.cancel()
     await invoice_producer.stop()
-    await invoice_repo.disconnect()
+    await db.disconnect()
 
 
 app = FastAPI(title="Invoice Service", lifespan=lifespan)

@@ -21,7 +21,7 @@ reset_db() {
 
 reset_db order-db     order_db     orders
 reset_db inventory-db inventory_db stock
-reset_db invoice-db   invoice_db   invoices
+reset_db invoice-db   invoice_db   "invoices, outbox"
 reset_db dlq-db       dlq_db       dead_letters
 
 echo ">> done. all databases back to the seed baseline."

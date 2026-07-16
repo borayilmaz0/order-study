@@ -272,6 +272,7 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka1:29092,kafka2:29092,kafka3:29092
       DATABASE_URL: postgresql://app:app@invoice-db:5432/invoice_db
+      OUTBOX_POLL_INTERVAL: "2"    # how often the outbox relay publishes (seconds)
     depends_on:
       kafka-init:
         condition: service_completed_successfully

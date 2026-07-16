@@ -7,16 +7,16 @@ and publishes the result.
 """
 from datetime import datetime, timezone
 
-from config import VAT_RATE
+from config import INVOICES_TOPIC, VAT_RATE
 from models.invoice import Invoice
 from repository import invoice_repo
 
 
 async def create_invoice(event: dict) -> Invoice | None:
     """
-    Issue an invoice for a STOCK_RESERVED event.
-    Returns None if this order was already invoiced (idempotency), so the
-    caller knows not to publish again.
+    Issue an invoice for a STOCK_RESERVED event, writing the invoice and its
+    INVOICE_CREATED outbox event in one transaction. The relay publishes it.
+    Returns None if this order was already invoiced (idempotency).
     """
     order_id = event["order_id"]
 
@@ -44,7 +44,16 @@ async def create_invoice(event: dict) -> Invoice | None:
         total_amount=total,
         issued_at=issued_at.isoformat(),
     )
-    await invoice_repo.insert(invoice, issued_at)
+
+    # Atomic: the invoice row and the INVOICE_CREATED event land together.
+    event_payload = {"event_type": "INVOICE_CREATED", **invoice.model_dump()}
+    await invoice_repo.save_with_outbox(
+        invoice,
+        issued_at,
+        topic=INVOICES_TOPIC,
+        event_type="INVOICE_CREATED",
+        payload=event_payload,
+    )
     return invoice
 
 
